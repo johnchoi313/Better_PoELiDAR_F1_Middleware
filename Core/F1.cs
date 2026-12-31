@@ -164,6 +164,7 @@ namespace SxL.Lidar
             public string Error;
         }
         readonly Target[] targets;
+        public string LastJson { get; private set; }
         public string Error {get;private set;}
         long frame;
         public Output(IPAddress ip,int port):this(new IPEndPoint(ip,port)){}
@@ -172,10 +173,11 @@ namespace SxL.Lidar
             if(addresses.Length==0)throw new ArgumentException("Specify a UDP destination.");
             targets=Array.ConvertAll(addresses,ep=>new Target{Address=ep});
         }
-        public void TrySend(Detector detector,long now)
+        public void TrySend(Detector detector,long now,bool release=false)
         {
             frame=Counters.Next(frame);
-            var data=Encoding.UTF8.GetBytes(detector.Json(frame));
+            string json=detector.Json(frame,release);
+            var data=Encoding.UTF8.GetBytes(json);
             Error=null;
             foreach(var target in targets){
                 if(now>=target.RetryAt){
@@ -185,6 +187,7 @@ namespace SxL.Lidar
                             target.Socket.Client.SendTimeout=150;
                         }
                         target.Socket.Send(data,data.Length,target.Address);
+                        LastJson=json;
                         target.Error=null;
                     }catch(SocketException e){
                         target.Error=target.Address+"   /   "+e.Message;
@@ -196,10 +199,10 @@ namespace SxL.Lidar
                 if(Error==null)Error=target.Error;
             }
         }
-        public void Send(Detector detector)
+        public void Send(Detector detector,bool release=false)
         {
             foreach(var target in targets)target.RetryAt=0;
-            TrySend(detector,0);
+            TrySend(detector,0,release);
         }
         public void Dispose()
         {

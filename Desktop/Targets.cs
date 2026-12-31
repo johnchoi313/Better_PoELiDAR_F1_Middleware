@@ -49,7 +49,7 @@ partial class App
         };
         portTitle=portLabel;
         AddTarget("127.0.0.1","7000");
-        addTarget=ActionButton("+  Add target",delegate{
+        addTarget=ActionButton("Add target",delegate{
             var last=targets[targets.Count-1];
             int n;
             if(!int.TryParse(last.Port.Text,out n)||n<1||n>=65535)n=6999;
@@ -57,9 +57,12 @@ partial class App
             var added=targets[targets.Count-1];
             targetList.ScrollControlIntoView(added);added.Host.Focus();added.Host.SelectAll();
         });
-        addTarget.Width=119;row=addTarget.Top;
+        addTarget.Width=82;row=addTarget.Top;
         send=ActionButton("Start UDP",delegate{if(udp!=null)StopOutput();else StartOutput();});
-        send.Left=143;send.Width=119;
+        send.Left=105;send.Width=74;row=send.Top;
+        var view=ActionButton("View JSON",ShowJson);
+        view.Left=184;view.Width=78;
+        addTarget.Font=send.Font=view.Font=new Font(Font.FontFamily,9);
         rate=Number("UDP cap (0 = max)",0,0,60);
         udpDecimals=Number("Num decimal places",5,0,9);
         udpDecimals.ValueChanged+=delegate{engine.DecimalPlaces=(int)udpDecimals.Value;};

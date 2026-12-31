@@ -213,7 +213,8 @@ partial class App : Form
     void StopOutput()
     {
         if(udp==null)return;
-        try{udp.Send(new Detector());}catch(SocketException){}
+        UpdateLidarOutput();
+        try{udp.Send(engine,true);}catch(SocketException){}
         udp.Dispose();udp=null;targetList.Enabled=addTarget.Enabled=true;send.Text="Start UDP";
     }
     void StopSource()

@@ -25,7 +25,7 @@ F1 Studio reads 2D scans directly from one or more F1 sensors. Draw a box around
 
 | One Windows EXE | One map per surface | Multiple receivers |
 | --- | --- | --- |
-| Runs without the vendor viewer or SDK binaries. | Combine overlapping sensors for coverage, or run separate windows for independent floors and walls. | Send the same tracked touches to a local app and a second machine at once. |
+| Runs without the vendor viewer or SDK binaries. | Combine overlapping sensors for coverage, or run separate windows for independent floors and walls. | Send the same tracked blobs to a local app and a second machine at once. |
 
 ## Quick start
 
@@ -154,12 +154,25 @@ The gold ring shows the measured spread of the points. Its radius can be smoothe
 
 ## UDP output
 
-Each destination receives the same UTF-8 JSON datagram. Each packet replaces the **entire active touch list**. This example uses the rounded position from the opening screenshot and illustrative values for size and point count.
+Each destination receives the same UTF-8 JSON datagram. Each packet contains a **complete snapshot** of the active blobs, configured LiDARs and calibrated box. Receivers should replace their previous snapshot whenever a new packet arrives. If you used an earlier build, change the array key from `touches` to `blobs`.
+
+Click **Start UDP → View JSON** to see the latest outgoing packet. The window refreshes up to 10 times per second and adds whitespace for readability. **Pause preview** freezes the display for copying while UDP continues sending.
+
+This example shows one blob and two sensors facing each other across a centered 4 × 3 m box.
 
 ```json
 {
   "frame": 125,
-  "touches": [
+  "bounds": {
+    "minX": -2.00000, "maxX": 2.00000,
+    "minY": -1.50000, "maxY": 1.50000,
+    "width": 4.00000, "length": 3.00000
+  },
+  "lidars": [
+    { "lidarnum": 1, "x": 0.00000, "y": -1.50000, "rotation": 0.00000 },
+    { "lidarnum": 2, "x": 0.00000, "y": 1.50000, "rotation": 180.00000 }
+  ],
+  "blobs": [
     { "id": 14, "x": 0.23000, "y": 0.00000, "size": 0.12000, "points": 24 }
   ]
 }
@@ -168,18 +181,25 @@ Each destination receives the same UTF-8 JSON datagram. Each packet replaces the
 | Field | Meaning |
 | --- | --- |
 | `frame` | 64-bit sequence number. Restarts when UDP output starts again. |
-| `touches[].id` | Integer contact identifier. Use a 64-bit type in the receiver. |
-| `touches[].x`, `touches[].y` | Position in **meters** relative to the box, with the selected origins and flips applied. |
-| `touches[].size` | Blob **diameter in meters** after size smoothing. In this example, 0.12 m is a 12 cm diameter. |
-| `touches[].points` | Integer count of filtered scan points that form the blob, summed across all contributing sensors. |
+| `bounds.minX`, `bounds.maxX`, `bounds.minY`, `bounds.maxY` | Numeric limits of each box axis in meters. Flipping an axis swaps its physical ends and keeps the limits in ascending order. |
+| `bounds.width`, `bounds.length` | Box dimensions in meters. Width is the X span and length is the Y span. |
+| `lidars[].lidarnum` | Sensor number in the sidebar, starting at 1. The list includes configured sensors even when disconnected. |
+| `lidars[].x`, `lidars[].y` | Sensor position in the same box coordinates as the blobs, in meters. Sensors can be outside the bounds. |
+| `lidars[].rotation` | Forward heading in degrees from 0 inclusive to 360 exclusive. Positive Y is 0°, positive X is 90°, negative Y is 180° and negative X is 270°. Axis flips affect heading. |
+| `blobs[].id` | Integer contact identifier. Use a 64-bit type in the receiver. |
+| `blobs[].x`, `blobs[].y` | Position in **meters** relative to the box, with the selected origins and flips applied. |
+| `blobs[].size` | Blob **diameter in meters** after size smoothing. In this example, 0.12 m is a 12 cm diameter. |
+| `blobs[].points` | Integer count of filtered scan points that form the blob, summed across all contributing sensors. |
 
 The app measures the radius from the blob center to its farthest contributing point. **Size smoothing** affects the reported diameter. The point count stays unsmoothed. During **Hold**, both values come from the last observation.
 
-A packet with an empty list such as `{"frame":126,"touches":[]}` releases every touch. Clear stale contacts if packets stop arriving. A 500 ms timeout is a starting point at 10 Hz. Increase it for slower output.
+An empty `"blobs": []` releases every contact. The packet still includes `lidars` and `bounds`, including when you stop UDP. Clear stale contacts if packets stop arriving. A 500 ms timeout is a starting point at 10 Hz. Increase it for slower output.
+
+For Unity, map box X and Y to local X and Z. Use `Quaternion.Euler(0, lidar.rotation, 0)` for a sensor model facing local +Z. The Unity template exposes `receiver.Blobs`, `receiver.Lidars` and `receiver.Bounds`.
 
 - **+ Add target** sends to another IPv4 address and port. Stop output before editing. Each target retries independently.
 - **UDP cap** limits updates per second. Zero sends every processed update without changing the sensor scan rate.
-- **Num decimal places** formats `x`, `y` and `size` with 0–9 decimals. The default is 5. Three places give millimeter steps.
+- **Num decimal places** sets 0–9 decimal places for all box dimensions and limits, sensor positions and rotations, blob positions and diameters. The default is 5. Three places give millimeter steps. Frame numbers, sensor numbers, blob IDs and point counts remain integers.
 - **Increment blobs** keeps a tracked ID across updates. Turn it off to number visible contacts from 1 in each packet. Those numbers can shift when a contact disappears.
 
 ### Sample receiver
@@ -195,7 +215,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
     while True:
         data, _ = receiver.recvfrom(65535)
         packet = json.loads(data)
-        print(packet["frame"], packet["touches"])
+        print(packet["frame"], packet["bounds"], packet["lidars"], packet["blobs"])
 ```
 
 For a receiver expecting normalized positions, divide each zero-based coordinate by its box dimension. For a centered axis, divide by the dimension and add `0.5`. F1 Studio already applies flips before transmission.

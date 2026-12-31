@@ -284,8 +284,17 @@ partial class App
             SendFrame(now);
         }
     }
+    void UpdateLidarOutput()
+    {
+        engine.Lidars.Clear();
+        foreach (Sensor sensor in map.Sensors)
+        {
+            engine.Lidars.Add(sensor.Pose);
+        }
+    }
     void SendFrame(long now)
     {
+        UpdateLidarOutput();
         string before=udp.Error;
         udp.TrySend(engine,now);
         if(unattended && before!=udp.Error)

@@ -147,7 +147,22 @@ class Checks
         Check(coords.Json(1).Contains("\"x\":-1.20000,\"y\":0.82500"),"box meters with centered X and flipped Y");
         coords.DecimalPlaces=3;
         Check(coords.Json(long.MaxValue).Contains("\"x\":-1.200,\"y\":0.825,\"size\":0.250,"),"three decimal coordinates");
+        coords.DecimalPlaces=1;
+        coords.Lidars.Add(new Placement(-2500, 100, 30));
+        coords.Lidars.Add(new Placement(0, 400, 90));
+        string geometry=coords.Json(1,true);
+        Check(geometry.EndsWith("\"lidars\":[{\"lidarnum\":1,\"x\":-2.5,\"y\":-0.3,\"rotation\":30.0},{\"lidarnum\":2,\"x\":0.0,\"y\":0.0,\"rotation\":90.0}],\"blobs\":[]}"),"release geometry outside box");
+        Check(geometry.Contains("\"bounds\":{\"minX\":-2.4,\"maxX\":2.4,\"minY\":0.0,\"maxY\":3.3,\"width\":4.8,\"length\":3.3}"),"bounds with one decimal");
         coords.DecimalPlaces=0;
+        Check(!coords.Json(1).Contains("."),"whole numbers for every field");
+        var flipped=new Detector{FlipX=true,CenteredY=true,DecimalPlaces=0};
+        flipped.Lidars.Add(new Placement(1400,1050,30));
+        Check(flipped.Json(1).Contains("\"x\":1,\"y\":1,\"rotation\":210"),"flipped X sensor heading");
+        flipped.FlipY=true;
+        Check(flipped.Json(2).Contains("\"x\":1,\"y\":-1,\"rotation\":330"),"both axes flipped");
+        flipped.DecimalPlaces=5;
+        flipped.Lidars[0]=new Placement(1400.123456,1050.123456,0.000001);
+        Check(flipped.Json(3).Contains("\"x\":0.99988,\"y\":-0.99988,\"rotation\":0.00000"),"round sensor and wrap heading");
         Check(coords.Json(1).Contains("\"x\":-1,\"y\":1,\"size\":0,"),"whole meters");
         coords.DecimalPlaces=9;
         Check(coords.Json(1).Contains("\"x\":-1.200000000,\"y\":0.825000000,\"size\":0.250000000,"),"nine decimals");
@@ -240,7 +255,7 @@ class Checks
                     Application.ExecutablePath,"--child "+Path.GetFileName(root)){UseShellExecute=false,CreateNoWindow=true})){
                     map.Sensors[0].Baseline=new[]{new Ray(0,1234,10)};
                     app.ShowInTaskbar=false;app.Opacity=0;app.Show();
-                    var addTarget=app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<Button>()).Single(b=>b.Text=="+  Add target");
+                    var addTarget=app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<Button>()).Single(b=>b.Text=="Add target");
                     addTarget.PerformClick();
                     Check(app.Endpoints().Length==2,"add target");
                     app.Save();app.Save();app.Close();
@@ -484,14 +499,17 @@ class Checks
             using(var output=new Output((IPEndPoint)sink.Client.LocalEndPoint,(IPEndPoint)second.Client.LocalEndPoint)){
                 second.Client.ReceiveTimeout=1500;
                 sink.Client.ReceiveTimeout=1000;
+                d.Lidars.Add(new Placement(0, 0, 0));
                 var ep=new IPEndPoint(IPAddress.Any,0);output.Send(d);
                 string json=Encoding.UTF8.GetString(sink.Receive(ref ep));Console.WriteLine(json);
+                Check(output.LastJson==json && string.Concat(JsonPreview.FormatPacket(json).Where(c=>!char.IsWhiteSpace(c)))==json,"preview preserves UDP values");
                 Check(Encoding.UTF8.GetString(second.Receive(ref ep))==json,"same frame at both targets");
+                Check(json.StartsWith("{\"frame\":1,\"bounds\":{") && json.Contains("},\"lidars\":[{") && json.Contains("}],\"blobs\":[{"),"UDP field order");
                 Check(json==d.Json(1) && json.Contains("\"y\":0."),"UDP");
                 Check(json.Contains("\"size\":") && json.Contains("\"points\":") && !json.Contains("\"points\":0}"),"UDP blob measurements");
                 d.Background=Map.Demo(.03);d.Process(Map.Demo(.03));output.Send(d);
                 Check(Encoding.UTF8.GetString(second.Receive(ref ep))==d.Json(2),"second target release");
-                Check(Encoding.UTF8.GetString(sink.Receive(ref ep))=="{\"frame\":2,\"touches\":[]}","clear");
+                Check(Encoding.UTF8.GetString(sink.Receive(ref ep)).EndsWith("\"lidars\":[{\"lidarnum\":1,\"x\":2.40000,\"y\":3.70000,\"rotation\":180.00000}],\"blobs\":[]}"),"clear keeps geometry");
             }
             Application.EnableVisualStyles();
             if(!args.Contains("--ui-only")){
@@ -727,7 +745,14 @@ class Checks
                 Check(!list.VerticalScroll.Visible && add.Top==originalTop,"list shrinks after removal");
                 var leftBar=(Sidebar)list.Parent;
                 leftBar.Controls.OfType<SectionHeader>().First().Checked=false;
-                var addUdp=leftBar.Controls.OfType<Button>().Single(b=>b.Text=="+  Add target");
+                var addUdp=leftBar.Controls.OfType<Button>().Single(b=>b.Text=="Add target");
+                var viewJson=leftBar.Controls.OfType<Button>().Single(b=>b.Text=="View JSON");
+                Check(viewJson.Top==addUdp.Top && viewJson.Left>addUdp.Right,"JSON button in UDP row");
+                viewJson.PerformClick();
+                var preview=app.OwnedForms.OfType<JsonPreview>().Single();
+                viewJson.PerformClick();
+                Check(app.OwnedForms.OfType<JsonPreview>().Count()==1,"reuse preview window");
+                preview.Close();
                 for(int i=0;i<3;i++)addUdp.PerformClick();
                 var targetPanel=leftBar.Controls.OfType<Panel>().Single(p=>p!=list);
                 Check(targetPanel.Controls.Count==4 && !targetPanel.VerticalScroll.Visible && targetPanel.Bottom<=addUdp.Top,"four target rows");

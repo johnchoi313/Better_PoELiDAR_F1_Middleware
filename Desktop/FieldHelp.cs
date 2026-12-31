@@ -62,9 +62,10 @@ static class FieldHelp
         {"Hold (frames)","Keep an existing touch at its last position through this many missed updates.\nZero releases immediately. Increase to reduce dropouts."},
         {"Delay (frames)","Wait this many extra consecutive detections before reporting a new touch.\nZero reports immediately. Increase to reject brief false touches."},
         {"Destination IPv4",Host},{"Port",Port},
-        {"+  Add target","Send the same touch data to another address and port."},
+        {"Add target","Send the same touch data to another address and port."},
         {"Start UDP","Start or stop sending JSON touch data to every target. Stop to edit the list."},
-        {"Num decimal places","Decimal places for UDP X, Y and blob diameter (0–9).\nThree places report meters to the nearest millimeter. Tracking precision stays the same."},
+        {"View JSON","Inspect the latest outgoing packet. Pausing the preview keeps UDP running."},
+        {"Num decimal places","Decimal places for UDP bounds, LiDAR positions and rotations, blob positions and diameters (0–9).\nThree places report meters to the nearest millimeter. Tracking precision stays the same."},
         {"Increment blobs","On assigns each new blob a unique tracking ID.\nOff numbers blobs from 1 each frame. IDs can change when blobs appear or disappear."},
         {"UDP cap (0 = max)","Maximum tracking updates per second per target. Zero sends every update.\nThis does not change the LiDAR scan speed."},
     };

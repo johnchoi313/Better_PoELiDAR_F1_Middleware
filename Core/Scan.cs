@@ -277,18 +277,74 @@ namespace SxL.Lidar
                 coordinateFormat="F"+value.ToString(CultureInfo.InvariantCulture);
             }
         }
-        public string Json(long frame)
+        // Updated from the sensor list just before sending, including on release.
+        public readonly List<Placement> Lidars = new List<Placement>();
+
+        Point2 ProjectMeters(double x, double y)
         {
-            var s=new StringBuilder("{\"frame\":").Append(frame).Append(",\"touches\":[");
-            for(int i=0;i<Touches.Count;i++)
+            Point2 uv;
+            // Sensors may be outside the box. Keep the unclipped coordinates.
+            Area.Project(new Point2(x, y), out uv);
+            return BoxMeters(Orient(uv));
+        }
+
+        string Geometry(double value)
+        {
+            return value.ToString(coordinateFormat, CultureInfo.InvariantCulture);
+        }
+
+        void AppendGeometry(StringBuilder s)
+        {
+            Point2 min = BoxMeters(new Point2(0, 0));
+            Point2 max = BoxMeters(new Point2(1, 1));
+            s.Append(",\"bounds\":{\"minX\":").Append(Geometry(min.X))
+                .Append(",\"maxX\":").Append(Geometry(max.X))
+                .Append(",\"minY\":").Append(Geometry(min.Y))
+                .Append(",\"maxY\":").Append(Geometry(max.Y))
+                .Append(",\"width\":").Append(Geometry(GridSize.X))
+                .Append(",\"length\":").Append(Geometry(GridSize.Y)).Append('}');
+
+            s.Append(",\"lidars\":[");
+            for (int i = 0; i < Lidars.Count; i++)
+            {
+                Placement pose = Lidars[i];
+                Point2 origin = ProjectMeters(pose.X, pose.Y);
+
+                // Project a point 1 mm forward too, so axis flips and box rotation
+                // affect the heading exactly as they affect the position.
+                double angle = pose.Degrees * Math.PI / 180;
+                Point2 forward = ProjectMeters(pose.X + Math.Sin(angle), pose.Y + Math.Cos(angle));
+                double yaw = Math.Atan2(forward.X - origin.X, forward.Y - origin.Y) * 180 / Math.PI;
+                yaw = Math.Round((yaw + 360) % 360, DecimalPlaces, MidpointRounding.AwayFromZero) % 360;
+
+                // A legacy projective surface can have a singularity outside the box.
+                // Avoid emitting invalid JSON if a sensor falls on it.
+                if (double.IsNaN(yaw) || double.IsNaN(origin.X) || double.IsNaN(origin.Y) ||
+                    double.IsInfinity(origin.X) || double.IsInfinity(origin.Y)) continue;
+                if (s[s.Length - 1] != '[') s.Append(',');
+                s.Append("{\"lidarnum\":").Append(i + 1)
+                    .Append(",\"x\":").Append(Geometry(origin.X))
+                    .Append(",\"y\":").Append(Geometry(origin.Y))
+                    .Append(",\"rotation\":").Append(Geometry(yaw)).Append('}');
+            }
+
+            s.Append(']');
+        }
+
+        public string Json(long frame, bool release = false)
+        {
+            var s=new StringBuilder("{\"frame\":").Append(frame);
+            AppendGeometry(s);
+            s.Append(",\"blobs\":[");
+            for(int i=0;!release && i<Touches.Count;i++)
             {
                 var t=Touches[i];
                 if(i>0)s.Append(',');
                 var meters=BoxMeters(t.UV);
                 s.Append("{\"id\":").Append(OutputId(i))
-                    .Append(",\"x\":").Append(meters.X.ToString(coordinateFormat,CultureInfo.InvariantCulture))
-                    .Append(",\"y\":").Append(meters.Y.ToString(coordinateFormat,CultureInfo.InvariantCulture))
-                    .Append(",\"size\":").Append((2*t.RadiusMm/1000.0).ToString(coordinateFormat,CultureInfo.InvariantCulture))
+                    .Append(",\"x\":").Append(Geometry(meters.X))
+                    .Append(",\"y\":").Append(Geometry(meters.Y))
+                    .Append(",\"size\":").Append(Geometry(2*t.RadiusMm/1000.0))
                     .Append(",\"points\":").Append(t.PointCount).Append('}');
             }
             return s.Append("]}").ToString();
