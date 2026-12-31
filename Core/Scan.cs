@@ -66,17 +66,21 @@ namespace SxL.Lidar
         public long Id, Seen, Missed;
         public Point2 Position, UV, Raw;
         public double RadiusMm;
+        public int PointCount { get; private set; }
         // Reference slices of immutable scans without copying the underlying points.
         internal readonly List<ArraySegment<Ray>> Samples=new List<ArraySegment<Ray>>();
         internal void Measure()
         {
             double max=0;
-            foreach(var slice in Samples)
+            PointCount=0;
+            foreach(var slice in Samples){
+                PointCount+=slice.Count;
                 for(int i=slice.Offset;i<slice.Offset+slice.Count;i++){
                     var p=slice.Array[i].Position;
                     double dx=p.X-Raw.X,dy=p.Y-Raw.Y;
                     max=Math.Max(max,dx*dx+dy*dy);
                 }
+            }
             RadiusMm=Math.Sqrt(max);
         }
     }
@@ -283,7 +287,9 @@ namespace SxL.Lidar
                 var meters=BoxMeters(t.UV);
                 s.Append("{\"id\":").Append(OutputId(i))
                     .Append(",\"x\":").Append(meters.X.ToString(coordinateFormat,CultureInfo.InvariantCulture))
-                    .Append(",\"y\":").Append(meters.Y.ToString(coordinateFormat,CultureInfo.InvariantCulture)).Append('}');
+                    .Append(",\"y\":").Append(meters.Y.ToString(coordinateFormat,CultureInfo.InvariantCulture))
+                    .Append(",\"size\":").Append((2*t.RadiusMm/1000.0).ToString(coordinateFormat,CultureInfo.InvariantCulture))
+                    .Append(",\"points\":").Append(t.PointCount).Append('}');
             }
             return s.Append("]}").ToString();
         }

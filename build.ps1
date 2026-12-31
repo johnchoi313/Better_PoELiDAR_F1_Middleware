@@ -4,7 +4,7 @@ Push-Location $PSScriptRoot
 try {
     $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     New-Item -ItemType Directory -Force bin | Out-Null
-    $target = "bin\SxL.Lidar.exe"
+    $target = "bin\Better_PoELiDAR_F1_Middleware.exe"
     if ($Test) {
         & $compiler /nologo /r:System.Web.Extensions.dll /codepage:65001 /main:Checks /out:bin\Checks.exe Core\*.cs Desktop\*.cs Tests\*.cs
         if ($LASTEXITCODE) { throw "Test build failed" }

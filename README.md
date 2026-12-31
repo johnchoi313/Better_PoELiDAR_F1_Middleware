@@ -143,20 +143,20 @@ The gold ring shows the measured spread of the points. Its radius can be smoothe
 | A moving touch gets a new ID | Increase **Frame match**. At 10 updates per second, a touch moving 2 m/s travels about 0.2 m per update. |
 | A stationary touch jitters | Raise **Drag filter** slightly. Movement is measured from the last reported position. |
 | A drag feels sluggish | Reduce **Position smoothing**. At 50%, each update moves halfway toward the detection after the drag threshold is crossed. |
-| The circle pulses | Increase **Size smoothing**. This changes the displayed radius only. |
+| The circle pulses | Increase **Size smoothing**. This smooths both the preview circle and the diameter sent over UDP. |
 | Touches flicker or appear briefly | Increase **Hold** to bridge missed updates or **Delay** to require extra detections before reporting a new touch. |
 
 **Width** measures the distance between the first and last points of a blob before merging. **Min intensity** rejects weak returns on a 0–255 scale. Start at zero if dark materials are hard to detect. Hover over a label or field for help.
 
 ## UDP output
 
-Each destination receives the same UTF-8 JSON datagram. Each packet replaces the **entire active touch list**. A packet corresponding to the opening screenshot might look like this, using the rounded position shown on screen.
+Each destination receives the same UTF-8 JSON datagram. Each packet replaces the **entire active touch list**. This example uses the rounded position from the opening screenshot and illustrative values for size and point count.
 
 ```json
 {
   "frame": 125,
   "touches": [
-    { "id": 14, "x": 0.23000, "y": 0.00000 }
+    { "id": 14, "x": 0.23000, "y": 0.00000, "size": 0.12000, "points": 24 }
   ]
 }
 ```
@@ -166,12 +166,16 @@ Each destination receives the same UTF-8 JSON datagram. Each packet replaces the
 | `frame` | 64-bit sequence number. Restarts when UDP output starts again. |
 | `touches[].id` | Integer contact identifier. Use a 64-bit type in the receiver. |
 | `touches[].x`, `touches[].y` | Position in **meters** relative to the box, with the selected origins and flips applied. |
+| `touches[].size` | Blob **diameter in meters** after size smoothing. In this example, 0.12 m is a 12 cm diameter. |
+| `touches[].points` | Integer count of filtered scan points that form the blob, summed across all contributing sensors. |
 
-A packet with an empty list such as `{"frame":126,"touches":[]}` releases every touch. Clear stale contacts if packets stop arriving. A 500 ms timeout is a starting point at 10 Hz. Increase it for slower output. Circle size and point count are currently visualizer data and are absent from the packet.
+The app measures the radius from the blob center to its farthest contributing point. **Size smoothing** affects the reported diameter. The point count stays unsmoothed. During **Hold**, both values come from the last observation.
+
+A packet with an empty list such as `{"frame":126,"touches":[]}` releases every touch. Clear stale contacts if packets stop arriving. A 500 ms timeout is a starting point at 10 Hz. Increase it for slower output.
 
 - **+ Add target** sends to another IPv4 address and port. Stop output before editing. Each target retries independently.
 - **UDP cap** limits updates per second. Zero sends every processed update without changing the sensor scan rate.
-- **Num decimal places** formats X and Y with 0–9 decimals. The default is 5. Three places give millimeter steps.
+- **Num decimal places** formats `x`, `y` and `size` with 0–9 decimals. The default is 5. Three places give millimeter steps.
 - **Increment blobs** keeps a tracked ID across updates. Turn it off to number visible contacts from 1 in each packet. Those numbers can shift when a contact disappears.
 
 ### Sample receiver
