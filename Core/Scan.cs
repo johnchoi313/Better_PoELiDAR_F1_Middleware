@@ -47,6 +47,11 @@ namespace SxL.Lidar
             a=p[1].X-p[0].X+g*p[1].X; b=p[3].X-p[0].X+h*p[3].X;
             d=p[1].Y-p[0].Y+g*p[1].Y; e=p[3].Y-p[0].Y+h*p[3].Y;
         }
+        public Point2 Unproject(Point2 uv)
+        {
+            double z=1+g*uv.X+h*uv.Y;
+            return new Point2((a*uv.X+b*uv.Y+Corners[0].X)/z,(d*uv.X+e*uv.Y+Corners[0].Y)/z);
+        }
         public bool Project(Point2 p,out Point2 uv)
         {
             double A=a-g*p.X,B=b-h*p.X,D=d-g*p.Y,E=e-h*p.Y;
@@ -58,8 +63,22 @@ namespace SxL.Lidar
 
     public class Touch
     {
-        public int Id, Seen, Missed;
+        public long Id, Seen, Missed;
         public Point2 Position, UV, Raw;
+        public double RadiusMm;
+        // Reference slices of immutable scans without copying the underlying points.
+        internal readonly List<ArraySegment<Ray>> Samples=new List<ArraySegment<Ray>>();
+        internal void Measure()
+        {
+            double max=0;
+            foreach(var slice in Samples)
+                for(int i=slice.Offset;i<slice.Offset+slice.Count;i++){
+                    var p=slice.Array[i].Position;
+                    double dx=p.X-Raw.X,dy=p.Y-Raw.Y;
+                    max=Math.Max(max,dx*dx+dy*dy);
+                }
+            RadiusMm=Math.Sqrt(max);
+        }
     }
     public class Detector
     {
@@ -69,17 +88,45 @@ namespace SxL.Lidar
         public bool[] Active;
         public List<Touch> Touches=new List<Touch>();
         public int MinRange, StartAngle=-135, EndAngle=135, MinWidth, MaxWidth=30000;
-        public int Smooth, Hold, Delay, Match=150, Deadband;
-        public bool FlipX, FlipY;
+        public int Smooth, SizeSmooth, Hold, Delay, Match=150, Deadband;
+        public bool FlipX, FlipY, CenteredX, CenteredY;
+        public Point2 GridSize
+        {
+            get{
+                var c=Area.Corners;
+                return new Point2(c[0].Distance(c[1])/1000,c[0].Distance(c[3])/1000);
+            }
+        }
+        public Point2 Orient(Point2 uv)
+        {
+            return new Point2(FlipX?1-uv.X:uv.X,FlipY?1-uv.Y:uv.Y);
+        }
+        public Point2 BoxMeters(Point2 oriented)
+        {
+            var size=GridSize;
+            return new Point2((oriented.X-(CenteredX?0.5:0))*size.X,(oriented.Y-(CenteredY?0.5:0))*size.Y);
+        }
         List<Touch> tracks=new List<Touch>();
-        int next=1;
+        long next=1;
+        bool wrapped;
+        long AllocateId()
+        {
+            // A touch may still be active or held when the sequence restarts.
+            while(wrapped && tracks.Exists(t=>t.Id==next))next=Counters.Next(next);
+            long id=next;
+            next=Counters.Next(next);
+            if(next==1)wrapped=true;
+            return id;
+        }
         public int Remaining;
         int[] samples;
         double[] means;
         public void Learn(int frames)
         {
-            Remaining=frames; Background=null; samples=null;
+            Remaining=frames; samples=null; means=null;
+            if(frames==0)Background=null;
         }
+        public void CancelLearning(){Remaining=0;samples=null;means=null;}
         void Accumulate(Ray[] scan)
         {
             if(samples==null || samples.Length!=scan.Length)
@@ -94,9 +141,14 @@ namespace SxL.Lidar
                 for(int i=0;i<scan.Length;i++)Background[i].Mm=(int)Math.Round(means[i]);
             }
         }
+        public bool IsBackground(int i,Ray ray)
+        {
+            return Background!=null && i<Background.Length && Background[i].Mm>0 &&
+                ray.Mm+Margin>=Background[i].Mm;
+        }
         public void Process(Ray[] scan)
         {
-            if(Background!=null && Background.Length!=scan.Length) Background=null;
+            if(scan.Length>0 && Background!=null && Background.Length!=scan.Length) Background=null;
             Active=new bool[scan.Length];
             if(scan.Length==0 || Remaining>0)
             {
@@ -111,14 +163,14 @@ namespace SxL.Lidar
                 Ray r=i<scan.Length?scan[i]:new Ray();
                 double angle=270.0*i/scan.Length-135;
                 bool valid=r.Mm>0 && r.Mm>=MinRange && angle>=StartAngle && angle<=EndAngle && r.Mm<=Range && r.Intensity>=MinIntensity &&
-                    (Background==null || Background[i].Mm==0 || r.Mm+Margin<Background[i].Mm) &&
+                    !IsBackground(i,r) &&
                     Area.Project(r.Position,out uv);
                 if(n>0 && (!valid || r.Position.Distance(scan[i-1].Position)>Gap))
                 {
                     Point2 center=new Point2(sum.X/n,sum.Y/n);
                     double width=scan[i-n].Position.Distance(scan[i-1].Position);
                     if(width>=MinWidth && width<=MaxWidth && n>=MinPoints && Area.Project(center,out uv))
-                        contacts.Add(new Touch{Position=center,Raw=center,UV=uv});
+                        contacts.Add(new Touch{Position=center,Raw=center,UV=uv,Samples={new ArraySegment<Ray>(scan,i-n,n)}});
                     n=0; sum=new Point2();
                 }
                 if(valid)
@@ -127,6 +179,53 @@ namespace SxL.Lidar
                     sum.X+=r.Position.X; sum.Y+=r.Position.Y; n++;
                 }
             }
+            Track(contacts);
+        }
+
+        // Merge detections already registered in the shared plane (millimeters).
+        // At most one observation from each sensor contributes to a contact.
+        public void Fuse(IEnumerable<Detector> sensors,int radius)
+        {
+            var groups=new List<Touch>();
+            var weights=new List<int>();
+            foreach(var sensor in sensors)
+            {
+                var points=new List<Point2>();
+                var pairs=new List<Tuple<double,int,int>>();
+                foreach(var touch in sensor.Touches){
+                    var p=touch.Position;
+                    for(int j=0;j<groups.Count;j++){
+                        double distance=p.Distance(groups[j].Position);
+                        if(distance<=radius)pairs.Add(Tuple.Create(distance,points.Count,j));
+                    }
+                    points.Add(p);
+                }
+                pairs.Sort((x,y)=>x.Item1.CompareTo(y.Item1));
+                var matched=new HashSet<int>();
+                var taken=new HashSet<int>();
+                foreach(var pair in pairs){
+                    int i=pair.Item2,j=pair.Item3;
+                    if(matched.Contains(i)||taken.Contains(j))continue;
+                    matched.Add(i);taken.Add(j);
+                    var p=points[i];var q=groups[j].Position;
+                    groups[j].Samples.AddRange(sensor.Touches[i].Samples);
+                    int n=++weights[j];
+                    groups[j].Position=new Point2(q.X+(p.X-q.X)/n,q.Y+(p.Y-q.Y)/n);
+                }
+                for(int i=0;i<points.Count;i++)if(!matched.Contains(i)){
+                    var group=new Touch{Position=points[i]};
+                    group.Samples.AddRange(sensor.Touches[i].Samples);
+                    groups.Add(group);weights.Add(1);
+                }
+            }
+            foreach(var t in groups)t.Raw=t.Position;
+            Track(groups);
+        }
+        void Track(List<Touch> contacts)
+        {
+            Point2 uv;
+            // Measure at the raw centroid so position lag cannot inflate the radius.
+            foreach(var t in contacts)t.Measure();
             // Associate closest pairs first. Match raw centroids so smoothing does not cause ID churn.
             var pairs=new List<Tuple<double,Touch,Touch>>();
             foreach(var t in contacts)
@@ -136,26 +235,42 @@ namespace SxL.Lidar
                     if(distance<=Match)pairs.Add(Tuple.Create(distance,t,old));
                 }
             pairs.Sort((x,y)=>x.Item1.CompareTo(y.Item1));
-            var used=new HashSet<int>();
+            var used=new HashSet<long>();
             foreach(var pair in pairs)
             {
                 Touch t=pair.Item2,old=pair.Item3;
                 if(t.Id!=0 || !used.Add(old.Id))continue;
-                t.Id=old.Id;t.Seen=old.Seen+1;
+                t.Id=old.Id;t.Seen=Counters.Add(old.Seen,1);
+                t.RadiusMm+=(old.RadiusMm-t.RadiusMm)*(SizeSmooth/100.0);
                 double k=t.Raw.Distance(old.Position)<=Deadband?0:1-Smooth/100.0;
                 t.Position=new Point2(old.Position.X+(t.Position.X-old.Position.X)*k,
                                       old.Position.Y+(t.Position.Y-old.Position.Y)*k);
             }
-            foreach(var t in contacts)if(t.Id==0){t.Id=next++;t.Seen=1;}
+            foreach(var t in contacts)if(t.Id==0){t.Id=AllocateId();t.Seen=1;}
             foreach(var old in tracks)
-                if(!used.Contains(old.Id) && old.Seen>Delay && ++old.Missed<=Hold)contacts.Add(old);
+                if(!used.Contains(old.Id) && old.Seen>Delay && old.Missed<Hold){old.Missed++;contacts.Add(old);}
             tracks=contacts;
             Touches=new List<Touch>();
             foreach(var t in tracks)
             {
                 if(t.Seen<=Delay || !Area.Project(t.Position,out uv))continue;
-                t.UV=new Point2(FlipX?1-uv.X:uv.X,FlipY?1-uv.Y:uv.Y);
+                t.UV=Orient(uv);
                 Touches.Add(t);
+            }
+        }
+        // Frame numbering affects presentation only. Tracking always retains its own IDs.
+        public bool IncrementBlobs=true;
+        public long OutputId(int index){return IncrementBlobs?Touches[index].Id:index+1;}
+        int decimalPlaces=5;
+        string coordinateFormat="F5";
+        public int DecimalPlaces
+        {
+            get{return decimalPlaces;}
+            set{
+                if(value<0 || value>9)throw new ArgumentOutOfRangeException("value");
+                if(decimalPlaces==value)return;
+                decimalPlaces=value;
+                coordinateFormat="F"+value.ToString(CultureInfo.InvariantCulture);
             }
         }
         public string Json(long frame)
@@ -165,7 +280,10 @@ namespace SxL.Lidar
             {
                 var t=Touches[i];
                 if(i>0)s.Append(',');
-                s.AppendFormat(CultureInfo.InvariantCulture,"{{\"id\":{0},\"x\":{1:F5},\"y\":{2:F5}",t.Id,t.UV.X,t.UV.Y).Append('}');
+                var meters=BoxMeters(t.UV);
+                s.Append("{\"id\":").Append(OutputId(i))
+                    .Append(",\"x\":").Append(meters.X.ToString(coordinateFormat,CultureInfo.InvariantCulture))
+                    .Append(",\"y\":").Append(meters.Y.ToString(coordinateFormat,CultureInfo.InvariantCulture)).Append('}');
             }
             return s.Append("]}").ToString();
         }

@@ -73,28 +73,45 @@ class DevicePanel : Form
     readonly string[] original=new string[6];
     readonly IPAddress address;
     readonly TextBox report=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical};
-    readonly Button read=new Button{Text="Read settings"}, apply=new Button{Text="Apply changes"}, persist=new Button{Text="Save to device"};
+    readonly Button read=new StudioButton{Text="Read settings"}, apply=new StudioButton{Text="Apply changes"}, persist=new StudioButton{Text="Save to device"};
     bool busy;
     public string Frequency;
     public DevicePanel(IPAddress ip)
     {
+        var tips=FieldHelp.Create(this);
+        string[] help={
+            "Number of scans per second. Higher rates can reduce the number of points per scan.",
+            "Unique identifier reported by this LiDAR. Read-only.",
+            "PC network address that receives raw scans from this sensor. Use the Ethernet adapter’s IPv4 address.",
+            "Port on the PC receiving raw scans. This is separate from the JSON touch output port.",
+            "Determines which addresses the LiDAR treats as local. An incorrect mask can interrupt communication.",
+            "The LiDAR’s own IPv4 address. After changing it, update the address in its sensor row."};
         address=ip;
         Text="F1   /   Device settings";
+        Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize=new Size(480,525);FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=MinimizeBox=false;StartPosition=FormStartPosition.CenterParent;
         Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(24,35,49);ForeColor=Color.WhiteSmoke;
         Add(new Label{Text="F1    /    "+ip+"     •     Sensor configuration",ForeColor=Color.Turquoise},20,18,440,30);
         for(int i=0;i<6;i++){
-            Add(new Label{Text=Names[i]},20,60+37*i,172,26);
+            var label=new Label{Text=Names[i]};
+            Add(label,20,60+37*i,172,26);
             var speed=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
             speed.Items.AddRange(new object[]{"10","15","20","25","30"});
             fields[i]=i==0?(Control)speed:new TextBox();
             fields[i].Enabled=false;
             Add(fields[i],196,56+37*i,260,26);
+            tips.Set(help[i],label,fields[i]);
         }
         Add(new Label{Text="Hardware writes are experimental. Network changes can disconnect this sensor. Save makes device settings persistent."},20,280,440,54);
         Add(read,20,338,138,36);Add(apply,170,338,138,36);Add(persist,320,338,138,36);
         Add(report,20,390,438,115);
+        tips.Set("Read current settings from the connected sensor.",read);
+        tips.Set("Review and send changed values to this sensor.",apply);
+        tips.Set("Store the applied settings on this sensor so they survive a power cycle.",persist);
+        tips.Set("Device responses and configuration errors appear here.",report);
+        foreach(Control c in Controls)
+            if(c is Label && c.AccessibleDescription==null)tips.Set("These controls change the physical LiDAR. Record its current network settings before editing.",c);
         apply.Enabled=persist.Enabled=false;
         Shown+=delegate{Run(0);};
         read.Click+=delegate{Run(0);};apply.Click+=delegate{Run(1);};persist.Click+=delegate{Run(2);};

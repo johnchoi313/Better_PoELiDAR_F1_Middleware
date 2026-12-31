@@ -8,12 +8,19 @@ using System.Threading;
 
 namespace SxL.Lidar
 {
+    static class Counters
+    {
+        // Totals saturate. Sequence numbers wrap to one, keeping zero reserved.
+        public static long Add(long total,long delta){return total>=long.MaxValue-delta?long.MaxValue:total+delta;}
+        public static long Next(long value){return value==long.MaxValue?1:value+1;}
+    }
+
     public class Decoder
     {
         int first=-1, previous=-1, count, blocks;
         Ray[] scan;
-        public int Incomplete {get;private set;}
-        void Discard(){if(blocks>0)Incomplete++;blocks=0;}
+        public long Incomplete {get;private set;}
+        void Discard(){if(blocks>0)Incomplete=Counters.Add(Incomplete,1);blocks=0;}
         public Ray[] Push(byte[] b)
         {
             if(b.Length<16) { Discard(); return null; }
@@ -47,8 +54,13 @@ namespace SxL.Lidar
         volatile bool stop;
         Thread worker;
         public volatile string Status="Idle";
+        public volatile string Error;
         public volatile Ray[] Latest;
-        public volatile int Frames, Incomplete, Rays;
+        // One receive thread writes the totals. UI readers also need atomic access on x86.
+        long frames,incomplete,rays;
+        public long Frames { get { return Interlocked.Read(ref frames); } }
+        public long Incomplete { get { return Interlocked.Read(ref incomplete); } }
+        public long Rays { get { return Interlocked.Read(ref rays); } }
 
         public void Start(IPAddress ip)
         {
@@ -58,7 +70,7 @@ namespace SxL.Lidar
                 while(!stop)
                 {
                     try { Read(ip); }
-                    catch(Exception ex) { Status=ex.Message; }
+                    catch(Exception ex) { Error=Status=ex.Message; }
                     Latest=null;
                     for(int i=0;i<20 && !stop;i++)Thread.Sleep(100);
                 }
@@ -91,7 +103,8 @@ namespace SxL.Lidar
                 NetworkStream stream=tcp.GetStream();
                 Command(stream,"settings/get",0);
                 var line=new StringBuilder();
-                while(line.Length<4096)
+                var deadline=System.Diagnostics.Stopwatch.StartNew();
+                while(!stop && line.Length<4096 && deadline.ElapsedMilliseconds<2000)
                 {
                     int c=stream.ReadByte();
                     if(c<0 || c=='\n' || c=='}')break;
@@ -101,28 +114,28 @@ namespace SxL.Lidar
                 int port;
                 if(!int.TryParse(m.Groups[1].Value,out port) || port<1 || port>65535)
                     throw new IOException("No valid UDP port in F1 response");
-                using(var udp=new UdpClient(port))
+                using(var udp=new ScanPort(port,ip))
                 {
-                    udp.Client.ReceiveTimeout=250;
                     if(stop)return;
                     Command(stream,"scan/startStreaming",1);
                     try
                     {
                         Status="Listening on UDP "+port;
                         var decoder=new Decoder();
-                        int prior=Incomplete;
-                        var from=new IPEndPoint(IPAddress.Any,0);
+                        long prior=Incomplete;
                         var age=System.Diagnostics.Stopwatch.StartNew();
                         while(!stop)
                         {
                             if(age.ElapsedMilliseconds>2000)throw new IOException("No complete scan on UDP "+port);
                             byte[] packet;
-                            try { packet=udp.Receive(ref from); }
-                            catch(SocketException e){if(e.SocketErrorCode==SocketError.TimedOut)continue;throw;}
-                            if(!from.Address.Equals(ip))continue;
+                            if(!udp.Receive(out packet))continue;
                             var frame=decoder.Push(packet);
-                            Incomplete=prior+decoder.Incomplete;
-                            if(frame!=null){Frames++;Rays+=frame.Length;Latest=frame;age.Restart();Status="Live   /   UDP "+port;}
+                            Interlocked.Exchange(ref incomplete,Counters.Add(prior,decoder.Incomplete));
+                            if(frame!=null){
+                                Interlocked.Exchange(ref frames,Counters.Add(Frames,1));
+                                Interlocked.Exchange(ref rays,Counters.Add(Rays,frame.Length));
+                                Latest=frame;Error=null;age.Restart();Status="Live   /   UDP "+port;
+                            }
                         }
                     }
                     finally
@@ -130,7 +143,8 @@ namespace SxL.Lidar
                         Command(stream,"scan/stopStreaming",2);
                         tcp.Client.Shutdown(SocketShutdown.Send);
                         tcp.ReceiveTimeout=150;
-                        try { for(int i=0;i<4096 && stream.ReadByte()>=0;i++){} }
+                        deadline.Restart();
+                        try { for(int i=0;i<4096 && deadline.ElapsedMilliseconds<200 && stream.ReadByte()>=0;i++){} }
                         catch(IOException) {}
                     }
                 }
@@ -140,14 +154,54 @@ namespace SxL.Lidar
 
     public class Output : IDisposable
     {
-        readonly UdpClient socket=new UdpClient();
+        sealed class Target
+        {
+            public IPEndPoint Address;
+            public UdpClient Socket;
+            public long RetryAt;
+            public string Error;
+        }
+        readonly Target[] targets;
+        public string Error {get;private set;}
         long frame;
-        public Output(IPAddress ip,int port) { socket.Connect(ip,port); }
+        public Output(IPAddress ip,int port):this(new IPEndPoint(ip,port)){}
+        public Output(params IPEndPoint[] addresses)
+        {
+            if(addresses.Length==0)throw new ArgumentException("Specify a UDP destination.");
+            targets=Array.ConvertAll(addresses,ep=>new Target{Address=ep});
+        }
+        public void TrySend(Detector detector,long now)
+        {
+            frame=Counters.Next(frame);
+            var data=Encoding.UTF8.GetBytes(detector.Json(frame));
+            Error=null;
+            foreach(var target in targets){
+                if(now>=target.RetryAt){
+                    try{
+                        if(target.Socket==null){
+                            target.Socket=new UdpClient();
+                            target.Socket.Client.SendTimeout=150;
+                        }
+                        target.Socket.Send(data,data.Length,target.Address);
+                        target.Error=null;
+                    }catch(SocketException e){
+                        target.Error=target.Address+"   /   "+e.Message;
+                        target.RetryAt=now+1000;
+                        if(target.Socket!=null)target.Socket.Close();
+                        target.Socket=null;
+                    }
+                }
+                if(Error==null)Error=target.Error;
+            }
+        }
         public void Send(Detector detector)
         {
-            byte[] data=Encoding.UTF8.GetBytes(detector.Json(++frame));
-            socket.Send(data,data.Length);
+            foreach(var target in targets)target.RetryAt=0;
+            TrySend(detector,0);
         }
-        public void Dispose() { socket.Close(); }
+        public void Dispose()
+        {
+            foreach(var target in targets)if(target.Socket!=null)target.Socket.Close();
+        }
     }
 }
