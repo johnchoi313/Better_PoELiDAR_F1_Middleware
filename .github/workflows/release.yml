@@ -22,12 +22,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Run checks and build the standalone EXE
         shell: powershell
-        run: .\build.ps1 -Test
+        run: |
+          try {
+            .\build.ps1 -Test *>&1 | Tee-Object -Variable buildOutput
+          } catch {
+            $lines = @($buildOutput | Select-Object -Last 12) + $_.Exception.Message
+            foreach ($line in $lines) { Write-Host "::error::$line" }
+            exit 1
+          }
       - name: Publish tested Windows build
         shell: pwsh
         env:
