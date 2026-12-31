@@ -62,14 +62,16 @@ namespace SxL.Lidar
         public long Incomplete { get { return Interlocked.Read(ref incomplete); } }
         public long Rays { get { return Interlocked.Read(ref rays); } }
 
-        public void Start(IPAddress ip)
+        internal const int DefaultPort=2105;
+        public void Start(IPAddress ip) { Start(ip,DefaultPort); }
+        internal void Start(IPAddress ip,int port)
         {
             if(worker!=null && worker.IsAlive)throw new InvalidOperationException("Already running");
             stop=false;
             worker=new Thread(new ThreadStart(delegate {
                 while(!stop)
                 {
-                    try { Read(ip); }
+                    try { Read(ip,port); }
                     catch(Exception ex) { Error=Status=ex.Message; }
                     Latest=null;
                     for(int i=0;i<20 && !stop;i++)Thread.Sleep(100);
@@ -87,12 +89,12 @@ namespace SxL.Lidar
             byte[] msg=Encoding.ASCII.GetBytes("{\"jsonrpc\":\"2.0\",\"method\":\""+method+"\""+args+",\"id\":"+id+"}\r\n");
             stream.Write(msg,0,msg.Length);
         }
-        void Read(IPAddress ip)
+        void Read(IPAddress ip,int portNumber)
         {
             Status="Connecting to "+ip;
             using(var tcp=new TcpClient())
             {
-                var pending=tcp.BeginConnect(ip,2105,null,null);
+                var pending=tcp.BeginConnect(ip,portNumber,null,null);
                 using(var wait=pending.AsyncWaitHandle)
                 {
                     if(!wait.WaitOne(2000))throw new IOException("TCP connection timed out");

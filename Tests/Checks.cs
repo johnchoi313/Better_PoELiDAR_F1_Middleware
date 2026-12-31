@@ -45,13 +45,13 @@ class Checks
     }
     static void Network()
     {
-        var listener=new TcpListener(IPAddress.Loopback,2105);
+        var listener=new TcpListener(IPAddress.Loopback,0);
         var f=new F1();
         SeedCounter(f,"frames",int.MaxValue);
         SeedCounter(f,"incomplete",int.MaxValue);
         listener.Start();
         try{
-            f.Start(IPAddress.Loopback);
+            f.Start(IPAddress.Loopback,((IPEndPoint)listener.LocalEndpoint).Port);
             Check(SpinWait.SpinUntil(()=>listener.Pending(),3000),"TCP connect");
             using(var client=listener.AcceptTcpClient())
             using(var sender=new UdpClient(new IPEndPoint(IPAddress.Loopback,0)))
@@ -76,11 +76,11 @@ class Checks
     }
     static void Reconnect()
     {
-        var server=new TcpListener(IPAddress.Loopback,2105);
+        var server=new TcpListener(IPAddress.Loopback,0);
         var f=new F1();
         server.Start();
         try{
-            f.Start(IPAddress.Loopback);
+            f.Start(IPAddress.Loopback,((IPEndPoint)server.LocalEndpoint).Port);
             for(int session=0;session<2;session++){
                 Check(SpinWait.SpinUntil(()=>server.Pending(),7000),"reconnect after missing scans");
                 using(var client=server.AcceptTcpClient())
@@ -368,9 +368,10 @@ class Checks
     {
         var good=map.Sensors[0];var bad=map.Sensors[1];
         var bottom=app.Controls.OfType<Panel>().Single(p=>p.Dock==DockStyle.Bottom).Controls.OfType<Label>().Single();
-        var listener=new TcpListener(IPAddress.Loopback,2105);
+        var listener=new TcpListener(IPAddress.Loopback,0);
         listener.Start();
         try{
+            app.SensorPort=((IPEndPoint)listener.LocalEndpoint).Port;
             bad.Row.Controls.OfType<TextBox>().Single().Text="127.0.0.1";
             var button=bad.Row.Controls.OfType<Button>().Single(b=>b.Text=="Connect");
             button.PerformClick();
@@ -748,7 +749,7 @@ class Checks
             Directory.Delete(previewRoot);
             Application.DoEvents();Thread.Sleep(250);Application.DoEvents();
             Console.WriteLine("All checks passed");return 0;
-        }catch(Exception e){Console.Error.WriteLine(e);return 1;}
+        }catch(Exception e){Console.Error.WriteLine(e.ToString().Replace(Environment.NewLine," "));return 1;}
     }
 }
 

@@ -174,10 +174,11 @@ partial class App
         sampleStart=clock.ElapsedMilliseconds;fps=pps=0;
         map.Invalidate();
     }
+    internal int SensorPort=F1.DefaultPort;
     void ConnectSensor(Sensor s,System.Net.IPAddress ip)
     {
         s.Filter.Background=s.Baseline;
-        s.Driver=new F1();s.Driver.Start(ip);
+        s.Driver=new F1();s.Driver.Start(ip,SensorPort);
     }
     void RowAction(Sensor s,bool configure)
     {
