@@ -16,10 +16,39 @@ class Checks
     {
         var b=new byte[22];b[4]=(byte)i;b[6]=2;b[16]=250;b[18]=100;b[20]=65;return b;
     }
+    static void SeedCounter(object owner,string name,long value)
+    {
+        owner.GetType().GetField(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).SetValue(owner,value);
+    }
+    static void CounterLimits()
+    {
+        var d=new Detector{Hold=1};
+        var scan=Map.Demo(0);
+        SeedCounter(d,"next",int.MaxValue);
+        d.Process(scan);
+        Check(d.Touches[1].Id==2147483648L && d.Json(1).Contains("\"id\":2147483648,"),"64-bit blob IDs");
+        d.Touches[0].Seen=long.MaxValue;
+        d.Process(scan);
+        Check(d.Touches[0].Seen==long.MaxValue && d.Touches[1].Id==2147483648L,"long-lived tracking");
+        d.Process(new Ray[scan.Length]);
+        Check(d.Touches.Count==2,"hold at counter limit");
+        d.Process(new Ray[scan.Length]);
+        Check(d.Touches.Count==0,"release at counter limit");
+        d=new Detector{Hold=1};
+        d.Process(scan);
+        SeedCounter(d,"next",long.MaxValue);
+        d.Match=0;
+        d.Process(Map.Demo(1));
+        Check(d.Touches.Count==4 && d.Touches[0].Id==long.MaxValue && d.Touches[1].Id==3 &&
+            d.Touches.Select(t=>t.Id).Distinct().Count()==4,"rollover skips held IDs");
+        Check(Counters.Add(long.MaxValue-1,20)==long.MaxValue,"saturating totals");
+    }
     static void Network()
     {
         var listener=new TcpListener(IPAddress.Loopback,2105);
         var f=new F1();
+        SeedCounter(f,"frames",int.MaxValue);
+        SeedCounter(f,"incomplete",int.MaxValue);
         listener.Start();
         try{
             f.Start(IPAddress.Loopback);
@@ -35,8 +64,10 @@ class Checks
                 byte[] reply=Encoding.ASCII.GetBytes("{\"jsonrpc\":\"2.0\",\"result\":"+port+",\"id\":0}\r\n");
                 stream.Write(reply,0,10);stream.Write(reply,10,reply.Length-10);
                 Check(reader.ReadLine().Contains("scan/startStreaming"),"start");
+                sender.Send(Packet(0),22,new IPEndPoint(IPAddress.Loopback,port));
                 for(int i=0;i<8;i++)sender.Send(Packet(i),22,new IPEndPoint(IPAddress.Loopback,port));
                 Check(SpinWait.SpinUntil(()=>f.Latest!=null,1500),f.Status);
+                Check(f.Frames==2147483648L && f.Incomplete==2147483648L,"64-bit sensor counters");
                 Check(f.Latest.Length==16 && f.Latest[0].Mm==500 && f.Latest[0].Intensity==65,"decode");
                 f.Stop();Check(f.Wait(1200),"stop");
                 Check(reader.ReadLine().Contains("scan/stopStreaming"),"stop command");
@@ -114,6 +145,12 @@ class Checks
         var coords=new Detector{CenteredX=true,FlipY=true};
         coords.Touches.Add(new Touch{Id=1,UV=coords.Orient(new Point2(.25,.75))});
         Check(coords.Json(1).Contains("\"x\":-1.20000,\"y\":0.82500"),"box meters with centered X and flipped Y");
+        coords.DecimalPlaces=3;
+        Check(coords.Json(long.MaxValue).Contains("\"x\":-1.200,\"y\":0.825}"),"three decimal coordinates");
+        coords.DecimalPlaces=0;
+        Check(coords.Json(1).Contains("\"x\":-1,\"y\":1}"),"whole meters");
+        coords.DecimalPlaces=9;
+        Check(coords.Json(1).Contains("\"x\":-1.200000000,\"y\":0.825000000}"),"nine decimals");
         coords.Touches[0].Id=17;
         coords.Touches.Add(new Touch{Id=23});
         Check(coords.Json(2).Contains("\"id\":17,"),"default tracking IDs");
@@ -241,8 +278,9 @@ class Checks
                 var toggle=app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<CheckBox>()).Single(c=>c.Text=="Show background");
                 app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<NumericUpDown>()).Single(c=>c.AccessibleName=="Size smoothing (%)").Value=55;
                 app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<CheckBox>()).Single(c=>c.Text=="Increment blobs").Checked=false;
+                app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<NumericUpDown>()).Single(c=>c.AccessibleName=="Num decimal places").Value=3;
                 toggle.Checked=false;
-                PumpUntil(()=>File.ReadAllText(custom).Contains("view|False|55|False"),"autosave custom path");
+                PumpUntil(()=>File.ReadAllText(custom).Contains("view|False|55|False|3"),"autosave custom path");
                 Check(File.ReadAllText(profile.DefaultPath)==original,"default file untouched");
                 using(var other=Profile.Open(root,"--profile","Other")){
                     bool blocked=false;
@@ -254,7 +292,7 @@ class Checks
             using(var profile=Profile.Open(root))
             using(var app=new App(profile,true)){
                 var map=(Map)app.Controls[0];
-                Check(!map.Engine.IncrementBlobs,"restore frame numbering");
+                Check(!map.Engine.IncrementBlobs && map.Engine.DecimalPlaces==3,"restore UDP preferences");
                 Check(profile.FileName==custom && !map.ShowBackground,"remember custom file");
                 app.Opacity=0;app.ShowInTaskbar=false;app.Show();Application.DoEvents();
                 var udpButton=app.Controls.OfType<Sidebar>().SelectMany(b=>b.Controls.OfType<Button>()).Single(c=>c.Text=="Stop UDP");
@@ -268,10 +306,48 @@ class Checks
                 Check(refused && profile.FileName==custom && !map.ShowBackground,"invalid file rejected");
                 Check(map.Sensors[0].Driver==originalDriver,"invalid file keeps active connection");
                 app.OpenSettings(profile.DefaultPath);
-                Check(map.Engine.IncrementBlobs,"restore tracking ID mode");
+                Check(map.Engine.IncrementBlobs && map.Engine.DecimalPlaces==5,"restore tracking ID mode and precision");
                 Check(udpButton.Text=="Stop UDP","auto-start UDP after opening settings");
                 Check(map.ShowBackground && profile.FileName==profile.DefaultPath,"open original file");
                 Check(map.Sensors[0].Driver!=null && map.Sensors[0].Driver!=originalDriver && map.Sensors[0].Address=="127.0.0.1","auto-connect opened profile");
+                app.Close();
+            }
+        }finally{
+            foreach(var file in Directory.GetFiles(root))File.Delete(file);
+            Directory.Delete(root);
+        }
+    }
+    static void Discovery()
+    {
+        var root=Path.GetFullPath(Path.Combine("bin",Guid.NewGuid().ToString("N")));
+        var self=IPAddress.Parse("192.168.10.50");
+        var first=IPAddress.Parse("192.168.10.160");
+        var second=IPAddress.Parse("192.168.10.165");
+        var hosts=SensorDiscovery.Candidates(new[]{self,IPAddress.Loopback});
+        Check(hosts.Length==253 && !hosts.Contains(self) && hosts.First().ToString()=="192.168.10.1" &&
+            hosts.Last().ToString()=="192.168.10.254","local subnet only");
+        bool refused=false;
+        try{SensorDiscovery.Candidates(new[]{IPAddress.Loopback});}catch(InvalidOperationException){refused=true;}
+        Check(refused,"require matching network adapter");
+        try{
+            using(var profile=Profile.Open(root))
+            using(var app=new App(profile)){
+                app.Opacity=0;app.ShowInTaskbar=false;app.Show();Application.DoEvents();
+                var map=(Map)app.Controls[0];
+                var bar=app.Controls.OfType<Sidebar>().Single(b=>b.Dock==DockStyle.Left);
+                var buttons=bar.Controls.OfType<Button>();
+                var ping=buttons.Single(b=>b.Text=="Ping subnet");
+                Check(ping.Top>buttons.Single(b=>b.Text=="Connect all").Bottom,"discovery below connection controls");
+                app.PingSubnet(hosts,ip=>System.Threading.Tasks.Task.FromResult(ip.Equals(first)||ip.Equals(second)?ip:null)).GetAwaiter().GetResult();
+                Check(buttons.Any(b=>b.Text=="Replies (2) ▾" && b.Enabled) && map.Sensors.Count==1,"ping replies do not add sensors");
+                app.ChooseReply(first);app.ChooseReply(second);app.ChooseReply(second);
+                Check(map.Sensors.Count==2 && map.Selected==1 && map.Sensors[1].Address==second.ToString() &&
+                    map.Sensors.All(s=>s.Driver==null),"add once without connecting");
+                var pending=new System.Threading.Tasks.TaskCompletionSource<IPAddress>();
+                var scan=app.PingSubnet(hosts,ip=>pending.Task);
+                ping.PerformClick();pending.SetResult(null);
+                PumpUntil(()=>scan.IsCompleted,"cancel discovery");
+                Check(ping.Text=="Ping subnet" && !scan.IsFaulted,"scan controls restored");
                 app.Close();
             }
         }finally{
@@ -370,6 +446,9 @@ class Checks
     [STAThread] static int Main(string[] args)
     {
         try{
+            if(args.Length==1 && args[0]=="--discovery-only"){
+                Application.EnableVisualStyles();Discovery();Console.WriteLine("Simulated discovery checks passed");return 0;
+            }
             if(args.Length==2 && args[0]=="--test-worker"){
                 string file=Path.Combine("bin",Guid.Parse(args[1]).ToString("N")+".txt");
                 if(!File.Exists(file)){File.WriteAllText(file,"1");return 1;}
@@ -394,7 +473,7 @@ class Checks
             Check(surface.Project(new Point2(2,4.0/3),out uv)&&uv.Distance(new Point2(.5,.5))<.00001,"perspective");
             var d=new Detector();
             d.Process(Map.Demo(0));Check(d.Touches.Count==2,"demo");
-            int id=d.Touches[0].Id;
+            long id=d.Touches[0].Id;
             d.Process(Map.Demo(.03));Check(d.Touches[0].Id==id,"tracking");
             using(var sink=new UdpClient(new IPEndPoint(IPAddress.Loopback,0)))
             using(var second=new UdpClient(new IPEndPoint(IPAddress.Loopback,0)))
@@ -409,14 +488,23 @@ class Checks
                 Check(Encoding.UTF8.GetString(second.Receive(ref ep))==d.Json(2),"second target release");
                 Check(Encoding.UTF8.GetString(sink.Receive(ref ep))=="{\"frame\":2,\"touches\":[]}","clear");
             }
-            Network();Reconnect();Settings();Filters();
-            Application.EnableVisualStyles();SharedPort();Fusion();Profiles();SettingsFiles();Recovery();Registration();Stress();
+            Application.EnableVisualStyles();
+            if(!args.Contains("--ui-only")){
+                CounterLimits();Network();Reconnect();Settings();Filters();
+                Discovery();SharedPort();Fusion();Profiles();SettingsFiles();Recovery();Registration();Stress();
+            }
             using(var header=new ScanHeader()){
+                header.Width=924;
+                header.BackColor=Color.FromArgb(18,28,41);header.ForeColor=Color.WhiteSmoke;
                 header.CreateControl();
                 int paints=0;
                 header.Invalidated+=delegate{paints++;};
-                string[] fields={"SxL","LIVE","2304 rays","33 contacts","UDP off","F1 — Hz","10 fps","23,017 pts/s","0 incomplete","0.117°","0.08 ms"};
+                string[] fields={"SxL / F1","2/2 LIVE","2304 rays","33 contacts","UDP off","F1 — Hz","10 fps","23,017 pts/s","0 incomplete","0.117°","0.08 ms"};
                 header.Publish(0,fields);
+                using(var shot=new Bitmap(header.Width,header.Height)){
+                    header.DrawToBitmap(shot,header.ClientRectangle);
+                    shot.Save("bin/header.png");
+                }
                 Check(!header.Due(249)&&header.Due(250),"header refresh cap");
                 header.Publish(250,fields);
                 Check(paints==1,"unchanged header skipped");
@@ -524,6 +612,8 @@ class Checks
                         if(panel.Dock==DockStyle.Left)left=panel;
                         if(panel.Dock==DockStyle.Right)right=panel;
                     }
+                    var topBar=app.Controls.OfType<ScanHeader>().Single();
+                    Check(topBar.Width==app.ClientSize.Width && topBar.Height==44 && map.Top==topBar.Bottom,"full-width single line header");
                     var tabs=app.Controls.OfType<SidebarTab>().ToArray();
                     int startWidth=map.Width;
                     Check(tabs.Length==2 && left.Right+tabs[0].Width==map.Left && map.Right+tabs[1].Width==right.Left,"two sidebar tabs");

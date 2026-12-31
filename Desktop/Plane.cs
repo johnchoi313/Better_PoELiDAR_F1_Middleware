@@ -98,6 +98,7 @@ partial class App
         align=ActionButton("Auto-align",BeginAlignment);
         align.Font=SystemFonts.MessageBoxFont;
         align.SetBounds(source.Right+4,add.Top,74,add.Height);
+        DiscoveryControls();
         locked=Place(new CheckBox{Text="Lock positions",AccessibleName="Lock sensor positions"},18,row,126,26);
         Place(map.Meters,148,row,114,26);
         row+=28;

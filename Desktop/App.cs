@@ -178,10 +178,8 @@ partial class App : Form
         FieldHelp.SidebarTips(tips,side);
         Controls.Add(header);Controls.Add(footer);
         SettingsControls();
-        tips.Set("Top row shows active sensors, rays, contacts and UDP status.\nBelow are scan speed, frames and points per second, incomplete scans, angular spacing and processing time.",header);
+        tips.Set("Left shows active sensors, rays, contacts and UDP status.\nRight shows scan speed, frames and points per second, incomplete scans, angular spacing and processing time.",header);
         tips.Set("Connection status, setup instructions and errors appear here.",status);
-        SizeChanged+=delegate{ArrangeHeader();};
-        ArrangeHeader();
         if(validationOnly)return;
         LoadSettings();ActiveControl=source;
         if(unattended){
@@ -204,15 +202,6 @@ partial class App : Form
             timer.Stop();StopOutput();
             Shutdown();timer.Dispose();
         };
-    }
-    void ArrangeHeader()
-    {
-        // Span the full window on narrow screens, keeping the status text readable.
-        bool compact=ClientSize.Width<1192;
-        if((Controls.GetChildIndex(header)>2)==compact)return;
-        SuspendLayout();
-        Controls.SetChildIndex(header,compact?Controls.Count-2:1);
-        ResumeLayout();
     }
     static IPAddress Address(string value)
     {
@@ -277,7 +266,7 @@ partial class App : Form
         if(header.Due(now)){
             SyncRows();
             var input=device;
-            header.Publish(now,"SxL   /   F1",
+            header.Publish(now,"SxL / F1",
                 demo?"DEMO":!Live?"IDLE":map.Sensors.Count(s=>s.Scan.Length>0)+"/"+map.Sensors.Count+" LIVE",
                 map.Scan.Length+" rays",engine.Touches.Count+" contacts",
                 udp==null?"UDP off":udp.Error==null?"UDP on":"UDP retrying",

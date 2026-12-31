@@ -32,6 +32,8 @@ static class FieldHelp
         {"05    FILTERS","Choose which points and blobs qualify as touches across all sensors."},
         {"06    TRACKING","Combine detections, keep touch IDs stable and control response time."},
         {"+  Add F1","Add a sensor to this plane. Check its IP address before connecting."},
+        {"Ping subnet","Ping 192.168.10.1 through .254, skipping this PC. Click again to cancel.\nDevices that ignore ping will not appear."},
+        {"Replies (0) ▾","Show responding addresses. Click one to select its row or add it.\nA ping reply does not identify a LiDAR."},
         {"Connect all","Connect all sensors or disconnect active ones. Unavailable sensors retry automatically."},
         {"Auto-align","Estimate positions using overlapping scans, keeping sensor 1 fixed.\nUnlock positions and use at least two live sensors. Check the result before locking."},
         {"Lock positions","Prevent changes to sensor positions and rotations while tracking continues."},
