@@ -550,6 +550,9 @@ class Checks
                 PumpUntil(()=>map.Sensors[0].Filter.StartAngle==-90,"angle filter applied");
                 var filter=map.Sensors[0].Filter;
                 Check(filter.EndAngle==75 && filter.MinRange==250 && filter.Range==5500 && map.Sensors[1].Filter.Range==6000 && map.Sensors[1].Filter.StartAngle==-135,"independent sensor filters");
+                Check(Map.ArmCaption(map.Sensors[0].Limits,true)=="Min -90°" &&
+                    Map.ArmCaption(map.Sensors[0].Limits,false)=="Max +75°","arm labels follow sensor limits");
+                Check(Map.ArmCaption(new ScanLimits(0,0,0,6000),true)=="Min/Max 0°","coincident arms");
                 var encoded=map.Sensors[0].Encode();
                 var legacy=new ScanLimits(-45,80,500,4000);
                 var restored=Sensor.Decode(encoded,legacy).Limits;

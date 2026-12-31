@@ -9,6 +9,55 @@ partial class Map
         double a=degrees*Math.PI/180;
         return new PointF(center.X+radius*(float)Math.Sin(a),center.Y-radius*(float)Math.Cos(a));
     }
+    // Keep labels on the visible part of each boundary when zoomed in.
+    static bool ClipArm(float origin,float direction,float length,ref float from,ref float to)
+    {
+        if(Math.Abs(direction)<.000001f)return origin>=0 && origin<=length;
+        float a=-origin/direction,b=(length-origin)/direction;
+        from=Math.Max(from,Math.Min(a,b));
+        to=Math.Min(to,Math.Max(a,b));
+        return to>=from;
+    }
+
+    internal static string ArmCaption(ScanLimits limits,bool start)
+    {
+        string name=limits.Start==limits.End?"Min/Max":start?"Min":"Max";
+        return name+" "+(start?limits.Start:limits.End).ToString("+0;-0;0")+"°";
+    }
+
+    void DrawArmCaption(Graphics g,List<RectangleF> labels,PointF center,Sensor sensor,
+                        bool start,float near,float far,Brush ink,Brush background)
+    {
+        var limits=sensor.Limits;
+        double bearing=sensor.Pose.Degrees+(start?limits.Start:limits.End);
+        var unit=Along(PointF.Empty,bearing,1);
+        if(!ClipArm(center.X,unit.X,Width,ref near,ref far) ||
+           !ClipArm(center.Y,unit.Y,Height,ref near,ref far))return;
+        string caption=ArmCaption(limits,start);
+        var font=SystemFonts.MessageBoxFont;
+        var size=g.MeasureString(caption,font);
+        float w=size.Width+6,h=size.Height+2;
+        var best=RectangleF.Empty;
+        float cost=float.MaxValue;
+        for(int k=0;k<9;k++){
+            float fraction=.7f+(k%2==0?1:-1)*((k+1)/2)*.13f;
+            if(fraction>1)continue;
+            var p=Along(center,bearing,near+(far-near)*fraction);
+            var rect=new RectangleF(Math.Max(2,Math.Min(Width-w-2,p.X-w/2)),
+                                    Math.Max(2,Math.Min(Height-h-2,p.Y-h/2)),w,h);
+            float overlap=0;
+            foreach(var other in labels){
+                var intersection=RectangleF.Intersect(rect,other);
+                overlap+=intersection.Width*intersection.Height;
+            }
+            if(overlap<cost){cost=overlap;best=rect;}
+            if(cost==0)break;
+        }
+        labels.Add(best);
+        g.FillRectangle(background,best);
+        g.DrawString(caption,font,ink,best.X+3,best.Y+1);
+    }
+
     List<RectangleF> DrawCoverage(Graphics g)
     {
         var labels=new List<RectangleF>{new RectangleF(0,Height-62,Width,62)};
@@ -63,6 +112,17 @@ partial class Map
                         break;
                     }
                 }
+            }
+        }
+        for(int i=0;i<Sensors.Count;i++){
+            var sensor=Sensors[i];
+            var limits=sensor.Limits;
+            if(!limits.Valid)continue;
+            float near=limits.Near*ScaleMm,far=limits.Far*ScaleMm;
+            using(var ink=new SolidBrush(sensor.Tint))
+            using(var bg=new SolidBrush(Color.FromArgb(230,BackColor))){
+                DrawArmCaption(g,labels,Marker(i),sensor,true,near,far,ink,bg);
+                if(limits.Start!=limits.End)DrawArmCaption(g,labels,Marker(i),sensor,false,near,far,ink,bg);
             }
         }
         return labels;
