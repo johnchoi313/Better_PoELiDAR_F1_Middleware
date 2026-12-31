@@ -29,7 +29,9 @@ F1 Studio reads 2D scans directly from one or more F1 sensors. Draw a box around
 
 ## Quick start
 
-**Try it without hardware.** On a 64-bit Windows PC with the .NET Framework 4.x compiler, open PowerShell in the repository root and run the following commands.
+**[Download the Windows EXE](https://github.com/johnchoi313/Better_PoELiDAR_F1_Middleware/releases/latest/download/Better_PoELiDAR_F1_Middleware.exe)** and run it to try the demo without hardware. Each [GitHub release](https://github.com/johnchoi313/Better_PoELiDAR_F1_Middleware/releases) includes a SHA-256 checksum.
+
+**Build from source.** On a 64-bit Windows PC with the .NET Framework 4.x compiler, open PowerShell in the repository root and run the following commands.
 
 ```powershell
 .\build.ps1
@@ -37,6 +39,8 @@ F1 Studio reads 2D scans directly from one or more F1 sensors. Draw a box around
 ```
 
 The build produces a single `bin\Better_PoELiDAR_F1_Middleware.exe`. The repository excludes build output. No NuGet restore or vendor installation is required.
+
+GitHub Actions runs `.\build.ps1 -Test` on Windows when changes to the app, icon, build script or release workflow reach `main`. Successful runs publish the EXE as `build-<run number>`. Documentation-only commits skip publication. To publish manually, select **Actions → Windows release → Run workflow** on `main`.
 
 1. A new profile opens in **Demo** with two simulated contacts. Use **Run demo** to return to it later. Switching to demo disconnects live sensors and stops UDP.
 2. Click **Draw box**, then drag around the area you want to track. Press **F** to fit the box in view.
